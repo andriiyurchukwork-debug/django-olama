@@ -1,0 +1,23 @@
+{% extends 'base.html' %}
+
+{% block title %}My Stories{% endblock %}
+
+{% block content %}
+<h1>My stories</h1>
+{% if user.is_authenticated %}
+    {% if stories %}
+        <ul>
+            {% for story in stories %}
+                <li>
+                    <a href="{% url 'stories:story_detail' story.pk %}">{{ story.title }}</a>
+                    ({{ story.created_at|date:"d.m.Y" }})
+                </li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <p>You have no stories yet.</p>
+    {% endif %}
+{% else %}
+    <p><a href="{% url 'stories:login' %}">Login</a> or <a href="{% url 'stories:register' %}">register</a> to view stories.</p>
+{% endif %}
+{% endblock %}

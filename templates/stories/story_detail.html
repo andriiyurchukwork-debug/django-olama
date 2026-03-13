@@ -1,0 +1,190 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ story.title }}{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+        <h1>{{ story.title }}</h1>
+        <p class="text-muted mb-0">Created: {{ story.created_at|date:"d.m.Y H:i" }}</p>
+    </div>
+    <a href="{% url 'stories:story_list' %}" class="btn btn-outline-secondary">← Back to list</a>
+</div>
+
+<div id="chapters-container">
+    {% for chapter in chapters %}
+        <article class="chapter-card card mb-3 {% if chapter.status == 'pending' %}border-warning{% endif %}" data-chapter-id="{{ chapter.id }}">
+            <div class="card-body">
+                <h5 class="card-title">Chapter {{ chapter.chapter_number }}</h5>
+                {% if chapter.status == 'done' %}
+                    <div class="chapter-content mb-3">{{ chapter.content|linebreaksbr }}</div>
+                    {% if chapter.choices %}
+                        <div class="chapter-choices">
+                            {% for choice in chapter.choices %}
+                                <button type="button" class="btn btn-primary me-2 mb-2 choose-btn"
+                                        data-chapter-id="{{ chapter.id }}"
+                                        data-choice="{{ choice }}">
+                                    {{ choice }}
+                                </button>
+                            {% endfor %}
+                        </div>
+                    {% endif %}
+                {% elif chapter.status == 'failed' %}
+                    <div class="alert alert-danger mb-0">
+                        <strong>Generation error.</strong> Failed to generate chapter. Please refresh the page.
+                    </div>
+                {% elif chapter.status == 'pending' %}
+                    <div class="chapter-pending d-flex align-items-center gap-2">
+                        <div class="spinner-border spinner-border-sm text-primary" role="status">
+                            <span class="visually-hidden">Loading...</span>
+                        </div>
+                        <span>Generating...</span>
+                    </div>
+                {% endif %}
+            </div>
+        </article>
+    {% empty %}
+        <p class="text-muted">No chapters yet. Waiting for generation...</p>
+    {% endfor %}
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function() {
+    const API_BASE = '/api/chapter/';
+    const POLL_INTERVAL = 5000;
+
+    function getCsrfToken() {
+        const meta = document.querySelector('meta[name="csrf-token"]');
+        return meta ? meta.getAttribute('content') : '';
+    }
+
+    function getLastChapter() {
+        const cards = document.querySelectorAll('#chapters-container .chapter-card[data-chapter-id]');
+        return cards.length ? cards[cards.length - 1] : null;
+    }
+
+    function getLastChapterId() {
+        const last = getLastChapter();
+        return last ? last.getAttribute('data-chapter-id') : null;
+    }
+
+    function getLastChapterStatus() {
+        const last = getLastChapter();
+        if (!last) return null;
+        if (last.querySelector('.chapter-pending')) return 'pending';
+        if (last.querySelector('.alert-danger')) return 'failed';
+        return 'done';
+    }
+
+    function fetchChapter(chapterId) {
+        return fetch(API_BASE + chapterId + '/', {
+            credentials: 'same-origin',
+            headers: { 'Accept': 'application/json' }
+        }).then(r => r.json());
+    }
+
+    function updateChapterFromApi(data) {
+        const card = document.querySelector('.chapter-card[data-chapter-id="' + data.id + '"]');
+        if (!card) return;
+
+        const body = card.querySelector('.card-body');
+        body.querySelector('.card-title').textContent = 'Chapter ' + data.chapter_number;
+
+        if (data.status === 'done') {
+            const pendingEl = body.querySelector('.chapter-pending');
+            if (pendingEl) pendingEl.remove();
+
+            let contentEl = body.querySelector('.chapter-content');
+            if (!contentEl) {
+                contentEl = document.createElement('div');
+                contentEl.className = 'chapter-content mb-3';
+                body.insertBefore(contentEl, body.querySelector('.chapter-choices') || body.firstChild.nextSibling);
+            }
+            contentEl.textContent = data.content;
+            contentEl.style.whiteSpace = 'pre-wrap';
+
+            if (data.choices && data.choices.length) {
+                let choicesEl = body.querySelector('.chapter-choices');
+                if (!choicesEl) {
+                    choicesEl = document.createElement('div');
+                    choicesEl.className = 'chapter-choices';
+                    body.appendChild(choicesEl);
+                }
+                choicesEl.innerHTML = '';
+                data.choices.forEach(function(choice) {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'btn btn-primary me-2 mb-2 choose-btn';
+                    btn.dataset.chapterId = data.id;
+                    btn.dataset.choice = choice;
+                    btn.textContent = choice;
+                    btn.addEventListener('click', handleChooseClick);
+                    choicesEl.appendChild(btn);
+                });
+            }
+            card.classList.remove('border-warning');
+        } else if (data.status === 'failed') {
+            const pendingEl = body.querySelector('.chapter-pending');
+            if (pendingEl) {
+                pendingEl.outerHTML = '<div class="alert alert-danger mb-0"><strong>Generation error.</strong> Failed to generate chapter.</div>';
+            }
+            card.classList.remove('border-warning');
+        }
+    }
+
+    function handleChooseClick(e) {
+        const btn = e.currentTarget;
+        const chapterId = btn.dataset.chapterId;
+        const choice = btn.dataset.choice;
+
+        btn.disabled = true;
+
+        fetch(API_BASE + chapterId + '/choose/', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': getCsrfToken()
+            },
+            body: JSON.stringify({ choice: choice })
+        })
+        .then(function(r) {
+            if (!r.ok) throw new Error('Request failed');
+            return r.json();
+        })
+        .then(function() {
+            location.reload();
+        })
+        .catch(function() {
+            btn.disabled = false;
+            alert('Error. Please try again.');
+        });
+    }
+
+    function poll() {
+        const lastId = getLastChapterId();
+        const status = getLastChapterStatus();
+
+        if (!lastId || status !== 'pending') return;
+
+        fetchChapter(lastId).then(function(data) {
+            updateChapterFromApi(data);
+            if (data.status === 'pending') {
+                setTimeout(poll, POLL_INTERVAL);
+            }
+        });
+    }
+
+    document.querySelectorAll('.choose-btn').forEach(function(btn) {
+        btn.addEventListener('click', handleChooseClick);
+    });
+
+    if (getLastChapterStatus() === 'pending') {
+        setTimeout(poll, POLL_INTERVAL);
+    }
+})();
+</script>
+{% endblock %}

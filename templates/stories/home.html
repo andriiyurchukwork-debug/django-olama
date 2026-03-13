@@ -1,0 +1,27 @@
+{% extends 'base.html' %}
+
+{% block title %}Home{% endblock %}
+
+{% block content %}
+<h1>Create new story</h1>
+<form method="post">
+    {% csrf_token %}
+    <p>
+        <label for="topic">Story topic:</label><br>
+        <input type="text" id="topic" name="topic" maxlength="255" required
+               placeholder="space adventure on Mars"
+               value="{{ topic|default:'' }}">
+    </p>
+    <button type="submit">Start</button>
+</form>
+
+{% if stories %}
+<h2>My stories</h2>
+<ul>
+    {% for s in stories %}
+    <li><a href="{% url 'stories:story_detail' story_id=s.pk %}">{{ s.title }}</a> ({{ s.created_at|date:"d.m.Y" }})</li>
+    {% endfor %}
+</ul>
+<p><a href="{% url 'stories:story_list' %}">All stories →</a></p>
+{% endif %}
+{% endblock %}
